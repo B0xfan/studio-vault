@@ -138,7 +138,7 @@ const SV_PUBLIC_KEYS = ["-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAsLPUjONjs4U
 const SV_REVOKED = [];
 const SV_KEY_RE = /^SVK-K(\d{6})\.([A-Za-z0-9_-]{86})$/;
 // The store page the Buy button opens; the button stays hidden while this is empty.
-const SV_BUY_URL = '';
+const SV_BUY_URL = 'https://payhip.com/WorkbenchGoods';
 
 function svB64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

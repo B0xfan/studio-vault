@@ -2,6 +2,10 @@
 
 **Studio Vault is a paid plugin. It needs a Studio Vault key to work.** Without a key it shows only a screen where you paste one. The key is checked on your own device, with no internet and no account.
 
+A key costs $10, one payment with no subscription, from the [Workbench Goods store](https://payhip.com/WorkbenchGoods). One key covers all your own computers and phones.
+
+**Refunds:** if Studio Vault doesn't work for you, email me at jhesch@gmail.com within 14 days for a full refund. Refunded keys are switched off in the next update.
+
 Studio Vault helps people who make videos, podcasts and newsletters plan, make and get paid for their work, inside Obsidian.
 
 ## What it does

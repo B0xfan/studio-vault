@@ -534,7 +534,8 @@ h3 + .sv-bar-row.is-wide { margin-top: 12px; }
 /* phone width */
 @media (width <= 700px) {
   .sv-root { padding: 12px; gap: 12px; }
-  .sv-nav { flex-wrap: nowrap; overflow-x: auto; }
+  .sv-nav { flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0; }
+  .sv-nav > * { flex-shrink: 0; }
   .sv-nav-item { white-space: nowrap; }
   .sv-week { grid-template-columns: repeat(7, minmax(110px, 1fr)); }
   .sv-split, .sv-piece, .sv-tree { grid-template-columns: minmax(0, 1fr); }
@@ -549,6 +550,7 @@ h3 + .sv-bar-row.is-wide { margin-top: 12px; }
   .sv-capture { flex-wrap: wrap; }
   .sv-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sv-bars { gap: 3px; }
+  .sv-corner { position: static; margin-top: 10px; }
 }
 .sv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; padding: 0; border: 0; white-space: nowrap; opacity: 0; }
 
