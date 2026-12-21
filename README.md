@@ -27,12 +27,7 @@ Studio Vault makes no network calls. Views and other numbers are typed in by han
 
 ## Install
 
-Studio Vault is in beta and not yet in Obsidian's plugin directory. The easiest way to install it is the BRAT plugin, which also keeps it up to date:
-
-1. In Obsidian, open Settings, Community plugins, Browse. Find **BRAT**, install it and turn it on.
-2. Open the command palette and run **BRAT: Add a beta plugin for testing**.
-3. Paste `B0xfan/studio-vault`, keep **Latest version**, and choose **Add plugin**.
-4. Turn on Studio Vault in Settings, Community plugins if BRAT has not already done so.
-5. Open Studio Vault and paste your key.
+1. In Obsidian, open Settings, Community plugins, Browse. Search for **Studio Vault**, install it and turn it on.
+2. Open Studio Vault and paste your key.
 
 To install by hand instead, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/B0xfan/studio-vault/releases) into `.obsidian/plugins/studio-vault/` in your vault, then turn Studio Vault on in Settings, Community plugins. You can also paste your key in the plugin's settings.
