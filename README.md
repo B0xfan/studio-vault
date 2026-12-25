@@ -15,8 +15,8 @@ Studio Vault helps people who make videos, podcasts and newsletters plan, make a
 - **Pipeline**: one column per stage. Drag a card to move it.
 - **Calendar**: publish days, work days and sponsor due days for the month.
 - **Piece and podcast episode screens**: platforms and their status, the ready-to-publish checklist, chapters, clips and the guest checklist.
-- **Reuse**: follow-ups for each published piece, and reminders to share a piece again at 6, 12, 18 and 24 months.
-- **Sponsors and money owed**: deals by stage, what you still owe each brand, your rate card, and every unpaid amount with a countdown and a reminder email you can copy.
+- **Reuse**: follow-ups for each published piece (one click makes the first three), and reminders to share a piece again at 6, 12, 18 and 24 months.
+- **Sponsors and money owed**: deals by stage, what each brand may do with your content, when to pitch a renewal, what you still owe each brand, your rate card, and every unpaid amount with a countdown and a reminder email you can copy.
 - **Stats and library**: the numbers you type in each week, earnings by month, posts per week, goals, and a thumbnail wall of everything you published.
 
 ## Your notes stay yours

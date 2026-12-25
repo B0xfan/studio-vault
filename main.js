@@ -232,6 +232,21 @@ function countdown(due, today) {
   return { text: `due in ${n} ${n === 1 ? 'day' : 'days'}`, late: false };
 }
 
+// The renewal to pitch: the soonest signed campaign whose pitch date, 14 days before it ends, is at most 30 days off; any others due are counted.
+// shortcut: brands match by exact name, and a brand's later deal counts as its renewal only once it has an ends date (two parallel campaigns show only the later one); fine while one person types the deal notes.
+const RENEW_LEAD_DAYS = 14;
+const RUNNING_STAGES = ['signed', 'delivered', 'paid'];
+function renewalLine(deals, today) {
+  const running = deals.filter((d) => RUNNING_STAGES.includes(d.stage) && d.ends);
+  // a brand with a later signed campaign has already renewed
+  const due = running.filter((d) => daysBetween(today, d.ends) >= 0 && daysBetween(today, d.ends) - RENEW_LEAD_DAYS <= 30 && !running.some((o) => o.brand === d.brand && o.ends > d.ends))
+    .sort((a, b) => a.ends - b.ends);
+  if (!due.length) return '';
+  const [next, more] = [due[0], due.length - 1];
+  const by = new Date(next.ends.getFullYear(), next.ends.getMonth(), next.ends.getDate() - RENEW_LEAD_DAYS);
+  return `The ${next.brand} campaign ends ${shortDate(next.ends)}, so pitch the renewal ${daysBetween(today, by) <= 0 ? 'now' : `by ${shortDate(by)}`}.${more ? ` ${more} more ${more === 1 ? 'campaign ends' : 'campaigns end'} soon too.` : ''}`;
+}
+
 // ---- values
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined && x !== '').map(String) : v === null || v === undefined || v === '' ? [] : [String(v)]);
@@ -304,7 +319,8 @@ function readStudio(app, settings, now = new Date()) {
         stage: DEAL_STAGES.includes(fm.stage) ? fm.stage : 'lead', amount: num(fm.amount),
         // The stage says whether a deal is paid; the paid date only says which month. A date left on a deal moved out of Paid is ignored, not erased; a Paid deal with no date counts in the month the note was last changed.
         invoiced: parseDate(fm.invoiced), due: parseDate(fm.due), paid: fm.stage === 'paid' ? (parseDate(fm.paid) || dayStart(new Date(file.stat.mtime))) : null,
-        contact: fm.contact ? String(fm.contact) : '', lastContact: parseDate(fm.last_contact), next: fm.next ? String(fm.next) : '' });
+        contact: fm.contact ? String(fm.contact) : '', lastContact: parseDate(fm.last_contact), next: fm.next ? String(fm.next) : '',
+        rights: fm.rights ? String(fm.rights) : '', ends: parseDate(fm.ends) });
     } else if (fm.studio === 'income') {
       income.push({ ...base, source: INCOME_SOURCES.includes(fm.source) ? fm.source : 'other', amount: num(fm.amount), due: parseDate(fm.due), paid: parseDate(fm.paid) });
     } else if (fm.studio === 'question') {
@@ -464,7 +480,7 @@ function exampleNotes(today) {
     piece('Best beaches near Nosara', { format: 'video', stage: 'published', publish: ago(12), youtube: 'live', views: 41000, shared_again: [6] }),
     piece('Costa Rica on 50 dollars a day', { format: 'video', stage: 'published', publish: ago(18), youtube: 'live', instagram: 'live', views: 88000, shared_again: [6, 12] }),
     piece('Rainy season packing list', { format: 'video', stage: 'published', publish: ago(6), youtube: 'live', shorts: 'live', views: 9600 }),
-    deal('Acme Keyboards', { stage: 'signed', amount: 1200, due: d(27), contact: 'Sam', last_contact: d(-2), next: 'Script draft for approval' }),
+    deal('Acme Keyboards', { stage: 'signed', amount: 1200, due: d(27), rights: 'They can reuse the clip for 90 days', ends: d(32), contact: 'Sam', last_contact: d(-2), next: 'Script draft for approval' }),
     deal('Lumen Bags', { stage: 'delivered', amount: 650, invoiced: d(-42), due: d(-12), contact: 'Accounts', last_contact: d(-12), next: 'Invoice reminder' }),
     deal('TrailPack', { stage: 'talking', amount: 1350, contact: 'Marco', last_contact: d(-5), next: 'Rate card follow-up' }),
     deal('Selva Coffee', { stage: 'lead', amount: 600, contact: 'Lucia', last_contact: d(-1), next: 'Reply to their email' }),
@@ -1139,12 +1155,36 @@ function shareLine(view, parent, piece, today) {
     else b.disabled = true;
   }
 }
-function followUp(view, piece, format = 'short') {
-  return view.act(async () => {
-    const f = await createNote(view.app, view.root(), 'piece', `${piece.title}, follow-up`, { format, stage: 'idea', parent: `[[${piece.file.basename}]]` });
-    view.openPiece(f);
-  }, 'Follow-up note made.');
+// "Make 3 notes": the formats a piece grows into first (a video becomes a short, a thread and a newsletter).
+const FOLLOW_FORMATS = { video: ['short', 'thread', 'newsletter'], podcast: ['short', 'thread', 'newsletter'], newsletter: ['thread', 'short', 'blog'] };
+const followFormats = (format) => FOLLOW_FORMATS[format] || ['short', 'thread', 'newsletter', 'blog'].filter((f) => f !== format).slice(0, 3);
+// The parent link: the vault's own link style first, then the full path, then the bare name; the first that leads back to the piece wins,
+// so a same-named note elsewhere, or a # or | in a folder name, cannot catch it.
+function parentLink(view, piece) {
+  const src = `${view.root()}/${SUBFOLDERS.piece}/new.md`, mc = view.app.metadataCache;
+  const lt = [mc.fileToLinktext(piece.file, src), piece.file.path.replace(/\.md$/, ''), piece.file.basename]
+    .find((t) => mc.getFirstLinkpathDest(linkpath(`[[${t}]]`), src) === piece.file);
+  if (!lt) throw new Error(`could not write a link that leads back to "${piece.title}". Rename the note or its folder and try again.`);
+  return `[[${lt}]]`;
 }
+// Both buttons stay off until the redraw replaces them, and view.busy covers a redraw that lands mid-write; they come back only if the write fails.
+async function makeOnce(view, btn, fn, done) {
+  if (view.busy) return;
+  view.busy = true;
+  let made = false;
+  try {
+    btn.disabled = true;
+    await view.act(async () => { await fn(); made = true; }, done);
+  } finally { view.busy = false; }
+  if (!made) btn.disabled = false;
+}
+const followUps = (view, piece, btn) => makeOnce(view, btn, async () => {
+  for (const format of followFormats(piece.format)) await createNote(view.app, view.root(), 'piece', `${piece.title}, ${format}`, { format, stage: 'idea', parent: parentLink(view, piece) });
+}, '3 follow-up notes made.');
+const followUp = (view, piece, btn) => makeOnce(view, btn, async () => {
+  const f = await createNote(view.app, view.root(), 'piece', `${piece.title}, follow-up`, { format: 'short', stage: 'idea', parent: parentLink(view, piece) });
+  view.openPiece(f);
+}, 'Follow-up note made.');
 
 SCREENS.piece = { label: 'Piece', render(view, main, s) {
   const p = s.pieces.find((x) => x.file === view.pieceFile);
@@ -1188,7 +1228,7 @@ SCREENS.piece = { label: 'Piece', render(view, main, s) {
     who.createEl('h3', { text: deal.brand });
     who.createSpan({ cls: 'sv-big', text: money(deal.amount) });
     const kv = sp.createEl('dl', { cls: 'sv-kv' });
-    for (const [k, v] of [['Stage', DEAL_STAGE_NAMES[deal.stage]], ['Due', deal.due ? `${shortDate(deal.due)} (${countdown(deal.due, s.today).text})` : ''], ['Next', deal.next], ['Contact', deal.contact]]) {
+    for (const [k, v] of [['Stage', DEAL_STAGE_NAMES[deal.stage]], ['Due', deal.due ? `${shortDate(deal.due)} (${countdown(deal.due, s.today).text})` : ''], ['Rights', deal.rights], ['Next', deal.next], ['Contact', deal.contact]]) {
       if (!v) continue;
       kv.createEl('dt', { text: k });
       kv.createEl('dd', { text: v });
@@ -1204,7 +1244,7 @@ SCREENS.piece = { label: 'Piece', render(view, main, s) {
     r.addEventListener('click', () => view.openPiece(k.file));
   }
   const row = fp.createDiv({ cls: 'sv-row sv-gap-top' });
-  button(row, 'Make a follow-up', () => followUp(view, p), 'mod-cta');
+  const b = kids.length ? button(row, 'Make a follow-up', () => followUp(view, p, b), 'mod-cta') : button(row, 'Make 3 notes', () => followUps(view, p, b), 'mod-cta');
   if (p.stage === 'published' && p.publish) shareLine(view, panel(right, 'Share again', 'At 6, 12, 18 and 24 months'), p, s.today);
   if (p.parentFile) {
     const parent = s.pieces.find((x) => x.file === p.parentFile);
@@ -1337,7 +1377,7 @@ SCREENS.reuse = { label: 'Reuse', render(view, main, s) {
     todo.createSpan();
     todo.createSpan({ text: 'Another piece from this one' });
     todo.createEl('small');
-    button(todo, 'Make a follow-up', () => followUp(view, p));
+    const b = button(todo, 'Make a follow-up', () => followUp(view, p, b));
   }
 
   const due = s.shareDue.length;
@@ -1374,7 +1414,8 @@ SCREENS.sponsors = { label: 'Sponsors', render(view, main, s) {
     .sort((a, b) => a.lastContact - b.lastContact);
   const late = deals.filter((d) => d.stage === 'delivered' && !d.paid && d.due && d.due < s.today);
   const chase = new Set([...cold, ...late]).size;
-  head(main, 'Sponsors', `${money(total) || '$0'} in deals`, deals.length ? [chase ? `${plural(chase, 'deal')} to chase.` : 'Nothing to chase.', ' Drag a deal to another column to change its stage.'] : `No deals yet. Add a note with "studio: deal" in the ${SUBFOLDERS.deal} folder.`);
+  const renew = renewalLine(deals, s.today);
+  head(main, 'Sponsors', `${money(total) || '$0'} in deals`, deals.length ? [chase ? `${plural(chase, 'deal')} to chase.` : 'Nothing to chase.', `${renew ? ` ${renew}` : ''} Drag a deal to another column to change its stage.`] : `No deals yet. Add a note with "studio: deal" in the ${SUBFOLDERS.deal} folder.`);
 
   const board = main.createDiv({ cls: 'sv-board is-deals' });
   for (const st of DEAL_STAGES) {
@@ -1954,4 +1995,4 @@ class StudioVaultPlugin extends Plugin {
 
 module.exports = StudioVaultPlugin;
 // Test hook: lets the unit tests reach the pure functions without Obsidian.
-module.exports.internals = { verifyKey, readStudio, owedItems, shareMarks, parseClip, parseChapter, takeSection, parseDate, countdown, exampleNotes, reminderEmail, parseRateCard, parseGoals, setDealStage, SV_KEY_RE, statsTitle, quietTitle, reuseTitle };
+module.exports.internals = { verifyKey, readStudio, owedItems, shareMarks, parseClip, parseChapter, takeSection, parseDate, countdown, exampleNotes, reminderEmail, parseRateCard, parseGoals, setDealStage, SV_KEY_RE, statsTitle, quietTitle, reuseTitle, renewalLine, followFormats, makeOnce };
