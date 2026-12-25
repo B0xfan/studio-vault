@@ -3,7 +3,7 @@
 
 // ---- 00-head.js
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- main.js ships as written, with no build step, so CommonJS require is how it loads Obsidian's API.
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice, normalizePath, MarkdownRenderer, Component, Platform, Scope } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, normalizePath, MarkdownRenderer, Component, Platform, Scope, SecretComponent, requestUrl, moment } = require('obsidian');
 
 // ---- 01-crypto.js
 // ---- SHA-512 and Ed25519 signature checking (RFC 8032, section 5.1.7), for
@@ -247,6 +247,41 @@ function renewalLine(deals, today) {
   return `The ${next.brand} campaign ends ${shortDate(next.ends)}, so pitch the renewal ${daysBetween(today, by) <= 0 ? 'now' : `by ${shortDate(by)}`}.${more ? ` ${more} more ${more === 1 ? 'campaign ends' : 'campaigns end'} soon too.` : ''}`;
 }
 
+// Guest follow-ups. A piece's follow-up day is the one typed in, else two weeks after it went out; false means no more.
+const FOLLOW_DAYS = 14;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+// shortcut: the automatic day only counts for episodes out in the last 60 days, so a back catalog of old episodes
+// does not fill Home with late guests; a typed-in day always counts.
+const AUTO_FOLLOW_MAX = 60;
+function followUpDay(p, today) {
+  if (!p.guest || p.guestFollow === false) return null;
+  if (p.guestFollow) return p.guestFollow;
+  if (p.stage !== 'published' || !p.publish || daysBetween(p.publish, today) > AUTO_FOLLOW_MAX) return null;
+  return addDays(p.publish, FOLLOW_DAYS);
+}
+// Last talked: the day typed in, else the record day once it has passed.
+const lastTalked = (p, today) => p.guestTalked || (p.film && p.film <= today ? p.film : null);
+const pieceWhen = (p) => p.publish || p.film || p.touched;
+// One row per guest, from their latest dated podcast episode (a stop or a booking there counts for the guest), soonest
+// first. Episodes with no publish day, record day or typed follow-up day (ideas) do not count, so a new idea does not
+// hide a guest who is due.
+function guestFollowUps(pieces, today) {
+  const latest = new Map();
+  for (const p of pieces) {
+    if (!p.guest || p.format !== 'podcast' || !(p.publish || p.film || p.guestFollow !== null)) continue;
+    const key = p.guest.toLowerCase();
+    const was = latest.get(key);
+    if (!was || pieceWhen(p) > pieceWhen(was)) latest.set(key, p);
+  }
+  return [...latest.values()].map((p) => ({ piece: p, due: followUpDay(p, today), talked: lastTalked(p, today) })).filter((x) => x.due).sort((a, b) => a.due - b.due);
+}
+function followText(due, today) {
+  const n = daysBetween(today, due);
+  if (n < 0) return { text: `${-n} ${-n === 1 ? 'day' : 'days'} late`, late: true };
+  if (n === 0) return { text: 'due today', late: false };
+  return { text: n <= 7 ? `in ${n} ${n === 1 ? 'day' : 'days'}` : shortDate(due), late: false };
+}
+
 // ---- values
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined && x !== '').map(String) : v === null || v === undefined || v === '' ? [] : [String(v)]);
@@ -313,6 +348,7 @@ function readStudio(app, settings, now = new Date()) {
         asked: num(fm.asked) || 0, sharedAgain: list(fm.shared_again).map(Number), ready: list(fm.ready),
         thumbnail: resolve(fm.thumbnail), guest: linkpath(fm.guest), length: fm.length ? String(fm.length) : '',
         chapters: list(fm.chapters).map(parseChapter), clips: list(fm.clips).map(parseClip), guestReady: list(fm.guest_ready),
+        guestTalked: parseDate(fm.guest_talked), guestFollow: fm.guest_follow_up === false ? false : parseDate(fm.guest_follow_up),
         touched: new Date(file.stat.mtime) });
     } else if (fm.studio === 'deal') {
       deals.push({ ...base, brand: fm.brand ? String(fm.brand) : file.basename,
@@ -333,6 +369,7 @@ function readStudio(app, settings, now = new Date()) {
   s.owedTotal = s.owed.reduce((a, x) => a + x.amount, 0);
   s.earnedThisMonth = paidItems(s).filter((x) => x.paid.getFullYear() === today.getFullYear() && x.paid.getMonth() === today.getMonth()).reduce((a, x) => a + x.amount, 0);
   s.shareDue = shareAgainDue(s);
+  s.guests = guestFollowUps(s.active, today);
   return s;
 }
 
@@ -410,6 +447,11 @@ async function setProp(app, root, file, key, value) {
     else fm[key] = value;
   });
 }
+// Several properties in one write, so one press is one note change.
+async function setProps(app, root, file, props) {
+  guard(file, root);
+  await app.fileManager.processFrontMatter(file, (fm) => { Object.assign(fm, props); });
+}
 // A deal's stage, in one write; moving to Paid stamps today when no paid date is there, leaving Paid clears it,
 // so a mistaken drag to Paid cannot leave an old date that later puts the real payment in the wrong month.
 async function setDealStage(app, root, file, stage, today) {
@@ -473,6 +515,8 @@ function exampleNotes(today) {
       chapters: ['0:00 Intro', '3:10 How she moved', '14:05 Cost of living', '27:20 Schools and internet', '39:30 Rainy season', '48:15 Rapid fire'],
       clips: ['8:20-9:05 SH draft: I sold everything in 6 weeks', '21:30-22:40 IG scheduled: what $2,000 a month buys', '45:50-46:30 TT planned: rapid fire'],
       guest_ready: ['Release signed', 'Photo and bio'] }, '## Summary\n\nAna moved from Toronto in 2021. We talk real costs, schools, internet and the rainy season nobody warns you about.\n\n## Links\n\nAna\'s guide to renting in Nosara · the internet plan she uses · Episode 12 on visas\n\n## Questions\n\n- How did you pick Nosara? 3:10\n- What does a month cost? 14:05\n- Is the internet good enough to work? 27:20\n- ~~Do you miss winter?~~'),
+    piece('Surf schools after fifty, with Marco Díaz', { format: 'podcast', stage: 'published', publish: d(-25), guest: 'Marco Díaz', guest_talked: d(-27), length: '47:10' }),
+    piece('Remote work from the beach, with Priya Shah', { format: 'podcast', stage: 'record', publish: d(16), film: d(3), guest: 'Priya Shah', guest_talked: d(-15), guest_follow_up: d(3) }),
     piece('Why I left Notion', { format: 'video', stage: 'published', publish: d(-4), youtube: 'live', shorts: 'live', tiktok: 'draft', views: 18400 }),
     piece('The one database I kept', { format: 'short', stage: 'published', publish: d(-3), shorts: 'live', parent: '[[Why I left Notion]]', views: 6100 }),
     piece('Five things Obsidian does better', { format: 'thread', stage: 'scheduled', publish: d(2), x: 'scheduled', parent: '[[Why I left Notion]]' }),
@@ -902,6 +946,18 @@ SCREENS.home = { label: 'Home', render(view, main, s) {
   if (!waiting.length) ql.createDiv({ cls: 'sv-sub', text: 'None yet. Questions you add in Ideas show up here.' });
   for (const q of waiting.slice(0, 3)) { const r = ql.createDiv({ cls: 'sv-line' }); r.createSpan({ text: `"${q.text}"` }); r.createEl('small', { text: `${q.platform}${q.asked > 1 ? ` · ${q.asked} asked` : ''}` }); }
   qp.addEventListener('click', () => view.go('ideas'));
+
+  if (s.guests.length) {
+    const gl = panel(main, 'Guests', 'Follow up with these', 'sv-follow').createDiv({ cls: 'sv-list' });
+    for (const g of s.guests.slice(0, 5)) {
+      const r = gl.createDiv({ cls: 'sv-line is-link' });
+      const who = r.createSpan({ text: g.piece.guest });
+      who.createDiv({ cls: 'sv-sub', text: `${g.piece.title}${g.talked ? ` · last talked ${shortDate(g.talked)}` : ''}` });
+      const f = followText(g.due, s.today);
+      if (f.late) tag(r, f.text, 'is-late'); else r.createEl('small', { text: f.text });
+      r.addEventListener('click', () => view.openPiece(g.piece.file));
+    }
+  }
 } };
 
 // ---- 12-plan.js
@@ -1321,8 +1377,37 @@ function renderEpisode(view, main, s, p) {
   who.createSpan({ cls: 'sv-ava' });
   const name = who.createDiv();
   name.createEl('h3', { text: p.guest || 'No guest set' });
-  if (p.publish) name.createEl('small', { cls: 'sv-sub sv-mono', text: `${p.stage === 'published' ? 'published' : 'publishes'} ${shortDate(p.publish)}` });
+  const times = p.guest ? s.pieces.filter((x) => x.guest.toLowerCase() === p.guest.toLowerCase() && pieceWhen(x) <= pieceWhen(p)).length : 0;
+  const when = [p.publish ? `${p.stage === 'published' ? 'published' : 'publishes'} ${shortDate(p.publish)}` : '', times > 1 ? `${ordinal(times)} time on the show` : ''].filter(Boolean).join(' · ');
+  if (when) name.createEl('small', { cls: 'sv-sub sv-mono', text: when });
+  if (p.guest) guestDates(view, gp, p, s.today);
   checklist(view, gp, p, 'guest_ready', GUEST_ITEMS, p.guestReady);
+}
+const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
+// Last talked and the follow-up day; "Talked today" moves it on two weeks, "Change date" opens a date box.
+function guestDates(view, parent, p, today) {
+  const due = followUpDay(p, today);
+  const talked = lastTalked(p, today);
+  const box = parent.createDiv({ cls: 'sv-list' });
+  const row = (label, value, late) => { const r = box.createDiv({ cls: 'sv-line' }); r.createSpan({ text: label }); r.createEl('small', { cls: late ? 'sv-late' : '', text: value }); };
+  row('Last talked', talked ? shortDate(talked) : 'not yet');
+  row('Follow up', due ? `${DAYS[due.getDay()]}, ${shortDate(due)}` : p.guestFollow === false ? 'no more' : p.stage === 'published' ? 'not set' : 'two weeks after it goes out', !!due && due < today);
+  // redrawn after: Obsidian skips writing an unchanged note, so saving the same day would leave the box open and Save off
+  const write = async (el, props, done) => { await makeOnce(view, el, async () => { await setProps(view.app, view.root(), p.file, props); view.state.followEdit = null; }, done); view.render(); };
+  const btns = parent.createDiv({ cls: 'sv-row' });
+  const next = addDays(today, FOLLOW_DAYS);
+  const tb = button(btns, 'Talked today', () => write(tb, { guest_talked: ymd(today), guest_follow_up: ymd(next) }, `Follow up with ${p.guest} on ${shortDate(next)}.`));
+  if (view.state.followEdit !== p.file.path) { button(btns, 'Change date', () => { view.state.followEdit = p.file.path; view.render(); }); return; }
+  const date = btns.createEl('input', { cls: 'sv-input', attr: { type: 'date', 'aria-label': 'Follow-up day' } });
+  date.value = due ? ymd(due) : '';
+  // saved on Save, not on change: the date box fires change for each part typed, so typing would save half a date
+  const save = button(btns, 'Save', () => {
+    const d = parseDate(date.value);
+    if (!d || d.getFullYear() < 2000 || d.getFullYear() > 2100) { new Notice('Pick a follow-up day first.'); return; }
+    void write(save, { guest_follow_up: date.value }, `Follow up with ${p.guest} on ${shortDate(d)}.`);
+  }, 'mod-cta');
+  date.addEventListener('keydown', (e) => { if (e.key === 'Enter') save.click(); });
+  const stop = button(btns, 'No more follow-ups', () => write(stop, { guest_follow_up: false }, `No more follow-ups for ${p.guest}.`));
 }
 
 // The published piece with the most follow-ups: the one the Reuse screen shows.
@@ -1578,32 +1663,89 @@ function quietTitle(rows) {
   return quiet ? `${quiet.name} has been quiet for ${quiet.n} weeks` : `${plural(total, 'post')} in 12 weeks`;
 }
 
+// The review at the top of Stats: the week (Monday to Sunday) or month around today.
+// Late: publish day in the period and past, not Published. Coming next: today through 7 days on (week) or to the month's end,
+// with signed deals whose video is due (a delivered deal's due day is when the money is owed, not a video).
+function review(s, kind) {
+  const t = s.today;
+  const start = kind === 'month' ? new Date(t.getFullYear(), t.getMonth(), 1) : weekStart(t);
+  const end = kind === 'month' ? new Date(t.getFullYear(), t.getMonth() + 1, 1) : addDays(start, 7);
+  const ahead = kind === 'month' ? end : addDays(t, 8);
+  const inside = (d, a, b) => !!d && d >= a && d < b;
+  const out = s.pieces.filter((p) => p.stage === 'published' && inside(p.publish, start, end)).sort((a, b) => a.publish - b.publish);
+  const late = s.active.filter((p) => p.stage !== 'published' && inside(p.publish, start, t)).sort((a, b) => a.publish - b.publish);
+  const next = [
+    ...s.active.filter((p) => p.stage !== 'published' && inside(p.publish, t, ahead)).map((p) => ({ piece: p, day: p.publish })),
+    ...s.deals.filter((d) => !d.archived && d.stage === 'signed' && inside(d.due, t, ahead)).map((d) => ({ deal: d, day: d.due })),
+  ].sort((a, b) => a.day - b.day);
+  const paid = paidItems(s).filter((x) => inside(x.paid, start, end)).reduce((a, x) => a + x.amount, 0);
+  // live platform posts between two days; "usual" is the average of the 12 weeks or 3 months before
+  const posts = (a, b) => s.pieces.filter((p) => p.stage === 'published' && inside(p.publish, a, b)).reduce((n, p) => n + Object.values(p.platforms).filter((v) => v === 'live').length, 0);
+  const usual = kind === 'month' ? posts(new Date(t.getFullYear(), t.getMonth() - 3, 1), start) / 3 : posts(addDays(start, -84), start) / 12;
+  return { start, end, out, late, next, paid, posts: posts(start, end), usual: Math.round(usual) };
+}
+
 SCREENS.stats = { label: 'Stats', render(view, main, s) {
   const settings = view.plugin.settings;
   const year = s.today.getFullYear();
   const paid = paidItems(s).filter((x) => x.paid.getFullYear() === year);
   const earnedYear = paid.reduce((a, x) => a + x.amount, 0);
   const posts = s.pieces.filter((p) => p.stage === 'published' && p.publish && p.publish.getFullYear() === year);
-  head(main, `Stats · ${year}`, statsTitle(earnedYear, posts.length));
+  const kind = view.state.review === 'month' ? 'month' : 'week';
+  const rv = review(s, kind);
+  const word = kind === 'month' ? 'this month' : 'this week';
+  const hr = main.createDiv({ cls: 'sv-row sv-head-row' });
+  head(hr, 'Stats · review', `${kind === 'month' ? MONTHS[s.today.getMonth()] : `Week ${isoWeek(s.today)}`}: ${rv.out.length} out, ${rv.late.length} late`);
+  const seg = hr.createDiv({ cls: 'sv-seg', attr: { role: 'group', 'aria-label': 'Review period' } });
+  for (const [k, text] of [['week', 'This week'], ['month', 'This month']]) {
+    const b = seg.createEl('button', { cls: k === kind ? 'is-on' : '', text });
+    b.setAttr('aria-pressed', String(k === kind));
+    b.addEventListener('click', () => { if (k !== kind) { view.state.review = k; view.render(); } });
+  }
+  const rp = panel(main, '', '', 'sv-review');
+  const nums = rp.createDiv({ cls: 'sv-row sv-nums' });
+  for (const [n, label, cls] of [[String(rv.out.length), 'Went out', ''], [String(rv.late.length), 'Late', rv.late.length ? ' sv-late' : ''], [String(rv.next.length), 'Coming next', ''], [money(rv.paid) || '$0', 'Paid to you', ' is-money']]) {
+    const c = nums.createDiv();
+    c.createDiv({ cls: `sv-big${cls}`, text: n });
+    c.createEl('small', { cls: 'sv-eyebrow', text: label });
+  }
+  const cols = rp.createDiv({ cls: 'sv-grid sv-grid-3' });
+  const list5 = (eyebrow, items, draw, empty) => {
+    const col = cols.createDiv();
+    col.createDiv({ cls: `sv-eyebrow${eyebrow === 'Late' && items.length ? ' sv-late' : ''}`, text: eyebrow });
+    const l = col.createDiv({ cls: 'sv-list' });
+    if (!items.length) l.createDiv({ cls: 'sv-sub', text: empty });
+    for (const x of items.slice(0, 5)) draw(l, x);
+    if (items.length > 5) l.createDiv({ cls: 'sv-sub', text: `${items.length - 5} more` });
+  };
+  const row = (l, title, file, open) => { const r = l.createDiv({ cls: 'sv-line is-link' }); r.createSpan({ text: title }); r.addEventListener('click', () => open(file)); return r; };
+  list5('Went out', rv.out, (l, p) => lights(row(l, p.title, p.file, (f) => view.openPiece(f)), p), `Nothing published ${word} yet.`);
+  list5('Late', rv.late, (l, p) => row(l, p.title, p.file, (f) => view.openPiece(f)).createEl('small', { text: `was due ${shortDate(p.publish)} · ${stageName(settings, p.stage, p.format)}` }), 'Nothing late.');
+  const dayText = (d) => (kind === 'month' ? shortDate(d) : DAYS[d.getDay()]);
+  list5('Coming next', rv.next, (l, x) => (x.deal
+    ? row(l, `${x.deal.brand} video`, x.deal.file, (f) => view.openNote(f)).createEl('small', { text: `${dayText(x.day)} · sponsor` })
+    : row(l, x.piece.title, x.piece.file, (f) => view.openPiece(f)).createEl('small', { text: dayText(x.day) })), `Nothing planned for the rest of ${kind === 'month' ? 'the month' : 'the week'}.`);
 
   const tiles = main.createDiv({ cls: 'sv-tiles' });
   for (const [key, label] of [['subscribers', 'Subscribers'], ['readers', 'Newsletter readers']]) {
     const n = latestNumber(settings.numbers, key);
     const t = panel(tiles, label, '');
     t.createDiv({ cls: n ? 'sv-big' : 'sv-big is-empty', text: n ? n.last.toLocaleString('en-US') : 'not typed in yet' });
-    if (n && n.rows.length > 1) {
-      const monthAgo = n.rows.filter((r) => daysBetween(parseDate(r.date) || s.today, s.today) >= 28).pop() || n.rows[0];
-      const d = n.last - num(monthAgo[key]);
-      t.createDiv({ cls: `sv-delta${d < 0 ? ' is-down' : ''}`, text: `${d >= 0 ? '+' : ''}${d.toLocaleString('en-US')} since ${shortDate(parseDate(monthAgo.date))}` });
-      spark(t, n.rows.map((r) => num(r[key])));
+    // the change since the last number typed in before the week or month began
+    const base = n ? n.rows.filter((r) => { const d = parseDate(r.date); return d && d < rv.start; }).pop() : null;
+    if (base) {
+      const d = n.last - num(base[key]);
+      t.createDiv({ cls: `sv-delta${d < 0 ? ' is-down' : ''}`, text: `${d >= 0 ? '+' : ''}${d.toLocaleString('en-US')} ${word}` });
     }
+    if (n && n.rows.length > 1) spark(t, n.rows.map((r) => num(r[key])));
   }
+  const pt = panel(tiles, 'Posts, all platforms', '');
+  pt.createDiv({ cls: 'sv-big', text: String(rv.posts) });
+  pt.createDiv({ cls: 'sv-delta is-flat', text: `usual ${kind}: ${rv.usual}` });
   const et = panel(tiles, `Earned in ${year}`, '');
   et.createDiv({ cls: 'sv-big', text: money(earnedYear) || '$0' });
-  const pt = panel(tiles, 'Posts published', '');
-  pt.createDiv({ cls: 'sv-big', text: String(posts.length) });
-  const weeksSoFar = Math.max(1, Math.ceil((daysBetween(new Date(year, 0, 1), s.today) + 1) / 7));
-  pt.createDiv({ cls: 'sv-delta is-flat', text: `about ${(posts.length / weeksSoFar).toFixed(1).replace(/\.0$/, '')} a week` });
+
+  head(main, `Stats · ${year}`, statsTitle(earnedYear, posts.length));
 
   // earned by month, stacked by source, with a table switch
   const months = Array.from({ length: 12 }, (_, m) => {
@@ -1873,6 +2015,190 @@ function placeTour(root, el, spot, tip, moved) {
   root.scrollTo({ top: Math.max(0, target), behavior: smooth ? 'smooth' : 'auto' });
 }
 
+// ---- 17-cal.js
+// Publish days on the phone: a one-way copy of Studio dates into a CalDAV calendar named "Studio" (iCloud unless the
+// saved server says otherwise). Only events named sv-*.ics in that one calendar are ever written or deleted. The password
+// lives in Obsidian's secret storage; the settings hold only the secret's name. Nothing read back ever changes a note.
+const CAL_NAME = 'Studio';
+const CAL_PAST_DAYS = 90; // older publish days are not sent, so a first send stays small; ones already sent stay
+const CAL_DEFAULTS = { on: false, publish: true, work: false, sponsor: false, user: '', secret: '', server: 'https://caldav.icloud.com/', url: '', sent: {}, at: '', error: '' };
+
+// A short, stable id from text (FNV-1a), for event names and for noticing a changed event.
+function hashText(t) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+
+// What should be on the phone: one event per publish day, and work days and sponsor due dates when switched on.
+function calEvents(s, cal) {
+  const out = [];
+  const from = addDays(s.today, -CAL_PAST_DAYS);
+  const add = (key, summary, notes, day, timed = false) => { const uid = `sv-${hashText(key)}`; if (day >= from || cal.sent?.[uid]) out.push({ uid, summary, notes, day, timed }); };
+  for (const p of s.active) {
+    if (cal.publish && p.publish) {
+      const where = PLATFORMS.filter((x) => p.platforms[x.key]).map((x) => x.name).join(', ');
+      add(`publish|${p.file.path}`, p.title, `${CAL_NAME} · ${where || p.format}${p.stage === 'published' ? ' · out' : ''}`, p.publish, hasTime(p.publishRaw));
+    }
+    if (cal.work && p.stage !== 'published') {
+      if (p.film) add(`film|${p.file.path}`, `${p.format === 'podcast' ? 'Record' : 'Film'}: ${p.title}`, `${CAL_NAME} · work day`, p.film);
+      if (p.edit) add(`edit|${p.file.path}`, `Edit: ${p.title}`, `${CAL_NAME} · work day`, p.edit);
+    }
+  }
+  if (cal.sponsor) for (const d of s.deals) if (!d.archived && d.stage === 'signed' && d.due) add(`due|${d.file.path}`, `${d.brand} video due`, `${CAL_NAME} · sponsor`, d.due);
+  return out;
+}
+const eventHash = (e) => hashText(JSON.stringify([e.summary, e.notes, ymd(e.day), e.timed ? e.day.getHours() * 60 + e.day.getMinutes() : null]));
+// What to send: events new or changed since the last send, and events sent before that are no longer wanted.
+function calChanges(events, sent) {
+  const want = new Set(events.map((e) => e.uid));
+  return {
+    put: events.filter((e) => sent[e.uid] !== eventHash(e)),
+    del: Object.keys(sent).filter((uid) => !want.has(uid) && /^sv-[a-z0-9]+$/.test(uid)),
+  };
+}
+
+// ---- iCalendar text
+const icsEsc = (t) => String(t).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsDay = (d) => ymd(d).replace(/-/g, '');
+const two = (n) => String(n).padStart(2, '0');
+// long lines fold at 70 characters, as the format asks
+const icsFold = (l) => { const c = Array.from(l); const parts = []; for (let i = 0; i < c.length; i += 70) parts.push(c.slice(i, i + 70).join('')); return parts.join('\r\n '); };
+function icsFor(e, now) {
+  const stamp = `${now.getUTCFullYear()}${two(now.getUTCMonth() + 1)}${two(now.getUTCDate())}T${two(now.getUTCHours())}${two(now.getUTCMinutes())}${two(now.getUTCSeconds())}Z`;
+  // a publish time is a one-hour event in the phone's own time zone; otherwise a whole-day event
+  const when = e.timed ? [`DTSTART:${icsDay(e.day)}T${two(e.day.getHours())}${two(e.day.getMinutes())}00`, 'DURATION:PT1H']
+    : [`DTSTART;VALUE=DATE:${icsDay(e.day)}`, `DTEND;VALUE=DATE:${icsDay(addDays(e.day, 1))}`];
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Studio Vault//EN', 'BEGIN:VEVENT',
+    `UID:${e.uid}@studio-vault`, `DTSTAMP:${stamp}`, ...when,
+    `SUMMARY:${icsEsc(e.summary)}`, `DESCRIPTION:${icsEsc(e.notes)}`, 'TRANSP:TRANSPARENT',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].map(icsFold).join('\r\n') + '\r\n';
+}
+
+// ---- talking to the calendar server
+const DAV_NS = 'DAV:';
+const CALDAV_NS = 'urn:ietf:params:xml:ns:caldav';
+// The password only ever travels over https; plain http is allowed for a calendar server on this computer (tests).
+const safeUrl = (u) => /^https:\/\//i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(u);
+function davError(status) {
+  if (status === 401 || status === 403) return 'the calendar account or app password was not accepted';
+  return `the calendar server answered ${status}`;
+}
+async function dav(cal, password, method, url, body, headers = {}) {
+  if (!safeUrl(url)) throw new Error('the calendar server address must start with https://');
+  const auth = window.btoa(String.fromCharCode(...new TextEncoder().encode(`${cal.user}:${password}`)));
+  let res;
+  try {
+    res = await requestUrl({ url, method, body, throw: false, contentType: method === 'PUT' ? 'text/calendar; charset=utf-8' : 'application/xml; charset=utf-8', headers: { Authorization: `Basic ${auth}`, ...headers } });
+  } catch (err) {
+    console.error('Studio Vault calendar', err);
+    throw new Error('could not reach the calendar server');
+  }
+  return res;
+}
+// Each <response> of a PROPFIND answer: its address (made absolute) and the element, for reading its properties.
+function davResponses(text, base) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  return [...doc.getElementsByTagNameNS(DAV_NS, 'response')].map((r) => ({ href: new URL(r.getElementsByTagNameNS(DAV_NS, 'href')[0]?.textContent?.trim() || '', base).toString(), el: r }));
+}
+const firstHref = (el, ns, name) => el.getElementsByTagNameNS(ns, name)[0]?.getElementsByTagNameNS(DAV_NS, 'href')[0]?.textContent?.trim() || '';
+async function propfind(cal, password, url, depth, props) {
+  const res = await dav(cal, password, 'PROPFIND', url, `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="${CALDAV_NS}"><d:prop>${props}</d:prop></d:propfind>`, { Depth: String(depth) });
+  if (res.status !== 207) throw new Error(davError(res.status));
+  return davResponses(res.text, url);
+}
+// Finds the calendar named "Studio" in the account, or makes it.
+async function findCalendar(cal, password) {
+  const server = cal.server || CAL_DEFAULTS.server;
+  const [me] = await propfind(cal, password, server, 0, '<d:current-user-principal/>');
+  const principal = me && firstHref(me.el, DAV_NS, 'current-user-principal');
+  if (!principal) throw new Error('the calendar server did not say where your calendars are');
+  const principalUrl = new URL(principal, server).toString();
+  const [p] = await propfind(cal, password, principalUrl, 0, '<c:calendar-home-set/>');
+  const home = p && firstHref(p.el, CALDAV_NS, 'calendar-home-set');
+  if (!home) throw new Error('the calendar server did not say where your calendars are');
+  const homeUrl = new URL(home, principalUrl).toString();
+  const found = (await propfind(cal, password, homeUrl, 1, '<d:displayname/><d:resourcetype/>'))
+    .find((r) => r.el.getElementsByTagNameNS(CALDAV_NS, 'calendar').length && r.el.getElementsByTagNameNS(DAV_NS, 'displayname')[0]?.textContent?.trim() === CAL_NAME);
+  if (found) return found.href;
+  const url = new URL(`${window.crypto.randomUUID()}/`, homeUrl).toString();
+  const res = await dav(cal, password, 'MKCALENDAR', url, `<?xml version="1.0" encoding="utf-8"?><c:mkcalendar xmlns:d="DAV:" xmlns:c="${CALDAV_NS}"><d:set><d:prop><d:displayname>${CAL_NAME}</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>`);
+  if (res.status !== 201) throw new Error(`could not make the "${CAL_NAME}" calendar (${davError(res.status)}). Make a calendar named ${CAL_NAME} in your Calendar app, then press Send now`);
+  return url;
+}
+
+// One send: writes what changed, deletes what is gone. Progress is kept in cal.sent after every event, so a send that
+// stops halfway picks up where it left off. Throws with a plain reason; the caller shows it. A send stops, keeping
+// nothing more, as soon as the switch, account, password name or server changes. force (Send now) looks the calendar
+// up again first, so one deleted on the phone is made and filled again. Returns how many events it wrote or deleted.
+async function sendCalendar(app, settings, password, now = new Date(), force = false) {
+  const cal = settings.cal;
+  const who = () => JSON.stringify([cal.on, cal.user, cal.secret, cal.server]);
+  const start = who();
+  const check = () => { if (who() !== start) throw Object.assign(new Error('stopped'), { stopped: true }); };
+  if (force) {
+    const url = await findCalendar(cal, password);
+    check();
+    if (url !== cal.url) { cal.url = url; cal.sent = {}; }
+  }
+  const root = normalizePath(settings.folder || 'Studio');
+  const files = app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${root}/`));
+  // while Obsidian is still reading notes (start-up, a vault still syncing in) a missing note is not a deleted one
+  const ready = files.length > 0 && files.every((f) => app.metadataCache.getFileCache(f));
+  const s = readStudio(app, settings, now);
+  const { put, del } = calChanges(calEvents(s, cal), cal.sent);
+  if (!ready) del.length = 0;
+  if (!put.length && !del.length) return 0;
+  if (!cal.url) { const url = await findCalendar(cal, password); check(); cal.url = url; }
+  for (const e of put) {
+    check();
+    const res = await dav(cal, password, 'PUT', new URL(`${e.uid}.ics`, cal.url).toString(), icsFor(e, now));
+    check();
+    // the calendar was deleted on the phone: forget it, and the next send finds or makes it again
+    if (res.status === 404 || res.status === 409) { cal.url = ''; cal.sent = {}; throw new Error(`the "${CAL_NAME}" calendar is gone; it will be made again on the next send`); }
+    if (res.status >= 300) throw new Error(davError(res.status));
+    cal.sent[e.uid] = eventHash(e);
+  }
+  for (const uid of del) {
+    check();
+    const res = await dav(cal, password, 'DELETE', new URL(`${uid}.ics`, cal.url).toString());
+    check();
+    if (res.status >= 300 && res.status !== 404) throw new Error(davError(res.status));
+    delete cal.sent[uid];
+  }
+  return put.length + del.length;
+}
+
+// The settings section, under Money. Shown only where Obsidian has its secret storage (1.11.4 and later).
+function calSettings(tab, el, plugin) {
+  const cal = plugin.settings.cal;
+  new Setting(el).setName('Phone calendar').setHeading();
+  if (!plugin.app.secretStorage || !SecretComponent) {
+    new Setting(el).setDesc('Update Obsidian to version 1.11.4 or later to send publish days to your phone calendar.');
+    return;
+  }
+  const save = async (soon) => { await plugin.saveSettings(); if (soon) plugin.queueCal(2000); };
+  new Setting(el).setName('Send to a "Studio" calendar').setDesc('Keeps a calendar on your phone up to date with your publish days. One way only: moving an event on the phone does not change the note. This is the only time Studio Vault connects to the internet.')
+    .addToggle((t) => t.setValue(cal.on).onChange(async (v) => { cal.on = v; await save(v); tab.display(); }));
+  if (!cal.on) return;
+  for (const [key, name, desc] of [['publish', 'Send publish days', 'Each piece\'s publish day, with the platforms it goes out on.'], ['work', 'Send work days too', 'Film, record and edit days.'], ['sponsor', 'Sponsor due dates', 'When a sponsor\'s video is owed.']]) {
+    new Setting(el).setName(name).setDesc(desc).addToggle((t) => t.setValue(cal[key]).onChange(async (v) => { cal[key] = v; await save(true); }));
+  }
+  new Setting(el).setName('Calendar account').setDesc('The email address you sign in to your calendar with.')
+    .addText((t) => t.setPlaceholder('you@icloud.com').setValue(cal.user).onChange(async (v) => { cal.user = v.trim(); cal.url = ''; cal.sent = {}; await save(false); }));
+  new Setting(el).setName('Calendar password').setDesc('An app-specific password, made at account.apple.com under sign-in and security. Obsidian keeps it in its own password store, not in this plugin\'s settings.')
+    .addComponent((c) => new SecretComponent(plugin.app, c).setValue(cal.secret).onChange(async (v) => { cal.secret = v || ''; await save(true); }));
+  const n = Object.keys(cal.sent).length;
+  const status = cal.error ? `Not sent: ${cal.error}.` : cal.at ? `${n} ${n === 1 ? 'date' : 'dates'} sent · updated ${moment(cal.at).fromNow()}` : 'Nothing sent yet.';
+  new Setting(el).setName(status).addButton((b) => b.setButtonText('Send now').onClick(async () => {
+    b.setDisabled(true);
+    await plugin.syncCal(true);
+    tab.display();
+  }));
+}
+
 // ---- 90-plugin.js
 // Settings and the plugin itself.
 const DEFAULT_SETTINGS = {
@@ -1899,6 +2225,14 @@ function parseRateCard(v) {
 function parseGoals(v) {
   return String(v).split('\n').map((l) => /^(.+?),\s*(subscribers|readers|earned|posts)\s*,\s*\$?([\d,]+(?:\.\d+)?)\s*$/i.exec(l.trim())).filter(Boolean)
     .map((m) => ({ label: m[1].trim(), metric: m[2].toLowerCase(), target: amount(m[3]) }));
+}
+
+function cleanSettings(data) {
+  const st = Object.assign({}, DEFAULT_SETTINGS, data);
+  for (const k of ['makes', 'numbers', 'goals', 'rateCard', 'stageNames']) if (!Array.isArray(st[k])) st[k] = [...DEFAULT_SETTINGS[k]];
+  const cal = st.cal && typeof st.cal === 'object' ? st.cal : {};
+  st.cal = { ...CAL_DEFAULTS, ...cal, sent: cal.sent && typeof cal.sent === 'object' ? { ...cal.sent } : {} };
+  return st;
 }
 
 class StudioSettingTab extends PluginSettingTab {
@@ -1939,6 +2273,7 @@ class StudioSettingTab extends PluginSettingTab {
         st.goals = parseGoals(v);
         await p.saveSettings();
       }));
+    calSettings(this, containerEl, p);
     new Setting(containerEl).setName('Sample data').setDesc('Moves every sample note to the trash and nothing else.')
       .addButton((b) => b.setButtonText('Clear sample data').onClick(async () => {
         const n = await removeExamples(this.app, normalizePath(st.folder));
@@ -1957,14 +2292,100 @@ class StudioVaultPlugin extends Plugin {
     this.addCommand({ id: 'pipeline', name: 'Open pipeline', callback: () => { void this.openStudio('pipeline'); } });
     this.addCommand({ id: 'money', name: 'Open money owed', callback: () => { void this.openStudio('money'); } });
     this.addSettingTab(new StudioSettingTab(this.app, this));
+    // the phone calendar: a minute after a Studio note changes, and a minute after start
+    const changed = (file) => { if (file && file.path.startsWith(`${normalizePath(this.settings.folder || 'Studio')}/`)) this.queueCal(); };
+    this.registerEvent(this.app.metadataCache.on('changed', changed));
+    this.registerEvent(this.app.vault.on('delete', changed));
+    this.registerEvent(this.app.vault.on('rename', (file, old) => { changed(file); changed({ path: old }); }));
+    this.app.workspace.onLayoutReady(() => this.queueCal());
+  }
+  onunload() { window.clearTimeout(this.calTimer); }
+
+  queueCal(wait = 60000) {
+    window.clearTimeout(this.calTimer);
+    this.calTimer = window.setTimeout(() => { void this.syncCal(); }, wait);
+  }
+  // One send at a time; a change during a send asks for one more send after it, and Send now waits its turn. Errors go on the settings status line.
+  // force: Send now, which also looks the calendar up again and says why when the account or password is missing.
+  async syncCal(force = false) {
+    const cal = this.settings.cal;
+    if (!this.unlocked || !cal.on || !this.app.secretStorage) return;
+    // the password store is per device: one without it stays quiet, so its error never lands in the shared settings
+    const password = cal.user && cal.secret ? this.app.secretStorage.getSecret(cal.secret) : '';
+    if (!password) {
+      // shown on this device only (not saved), so another device never shows this one's missing password
+      if (force) cal.error = cal.user && cal.secret ? 'the calendar password is missing; pick it again in settings' : 'add the calendar account and password first';
+      return;
+    }
+    if (this.calRun) {
+      if (!force) { this.calAgain = true; return; }
+      await this.calRun; // Send now waits for the running send, then looks again itself
+      return this.syncCal(true);
+    }
+    let finished;
+    this.calRun = new Promise((r) => { finished = r; });
+    const before = JSON.stringify(cal);
+    try {
+      const n = await sendCalendar(this.app, this.settings, password, new Date(), force);
+      // "updated" moves only when something was sent or an error cleared, so a quiet check saves nothing
+      if (n || cal.error || !cal.at) { cal.error = ''; cal.at = new Date().toISOString(); }
+    } catch (err) {
+      if (err.stopped) this.calAgain = true; else cal.error = err.message;
+    }
+    try {
+      if (JSON.stringify(cal) !== before) await this.saveCal();
+    } finally {
+      this.calRun = null;
+      finished();
+    }
+    if (this.calAgain) { this.calAgain = false; this.queueCal(5000); }
+  }
+  // Saves only the calendar part onto what is on disk now, so a send never puts back settings changed on another device.
+  // Nothing on disk, or a half-synced file Obsidian could not read: skip, rather than write a file holding only cal.
+  async saveCal() {
+    try {
+      const data = await this.loadData();
+      if (!data) return;
+      // loading marks the file as seen, so another device's change is taken here; our own last write is not re-applied,
+      // so a setting typed while this runs is not put back
+      if (JSON.stringify(data) !== this.lastData) this.takeSettings(data);
+      const out = { ...data, cal: this.settings.cal };
+      await this.saveData(out);
+      this.lastData = JSON.stringify(out);
+    } catch (err) {
+      console.error('Studio Vault calendar', err);
+    }
+  }
+  async onExternalSettingsChange() {
+    const data = await this.loadData();
+    if (data) this.takeSettings(data); // missing or half-synced: keep what is in memory
+  }
+  takeSettings(data) {
+    this.lastData = JSON.stringify(data);
+    this.applySettings(data);
+    this.checkKey();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) if (leaf.view instanceof StudioView) leaf.view.render();
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
-    for (const k of ['makes', 'numbers', 'goals', 'rateCard', 'stageNames']) if (!Array.isArray(this.settings[k])) this.settings[k] = [...DEFAULT_SETTINGS[k]];
+    const data = await this.loadData();
+    this.lastData = JSON.stringify(data);
+    this.settings = cleanSettings(data);
+  }
+  // Another device's settings, copied into the objects already in use, so open screens and a running send see them
+  // (a send stops when the switch, account, password name or server changes). During a send to the same account this
+  // device keeps its own progress; otherwise the file's list wins, as it is the newest record of what is on the calendar.
+  // A file with no calendar part (an older version on another device) keeps this one's.
+  applySettings(data) {
+    const cal = this.settings.cal;
+    const next = cleanSettings(data.cal ? data : { ...data, cal });
+    if (this.calRun && next.cal.user === cal.user && next.cal.server === cal.server) Object.assign(next.cal, { sent: cal.sent, url: cal.url, at: cal.at, error: cal.error });
+    Object.assign(cal, next.cal);
+    Object.assign(this.settings, next, { cal });
   }
   async saveSettings() {
     await this.saveData(this.settings);
+    this.lastData = JSON.stringify(this.settings);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) if (leaf.view instanceof StudioView) leaf.view.render();
   }
   checkKey() {
@@ -1995,4 +2416,4 @@ class StudioVaultPlugin extends Plugin {
 
 module.exports = StudioVaultPlugin;
 // Test hook: lets the unit tests reach the pure functions without Obsidian.
-module.exports.internals = { verifyKey, readStudio, owedItems, shareMarks, parseClip, parseChapter, takeSection, parseDate, countdown, exampleNotes, reminderEmail, parseRateCard, parseGoals, setDealStage, SV_KEY_RE, statsTitle, quietTitle, reuseTitle, renewalLine, followFormats, makeOnce };
+module.exports.internals = { cleanSettings, verifyKey, readStudio, owedItems, shareMarks, parseClip, parseChapter, takeSection, parseDate, countdown, exampleNotes, reminderEmail, parseRateCard, parseGoals, setDealStage, SV_KEY_RE, statsTitle, quietTitle, reuseTitle, renewalLine, followFormats, makeOnce, followUpDay, guestFollowUps, followText, review, calEvents, calChanges, eventHash, icsFor, sendCalendar, CAL_DEFAULTS };

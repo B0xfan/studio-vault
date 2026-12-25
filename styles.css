@@ -203,6 +203,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 .sv-big { font-family: var(--sv-display); font-size: 30px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sv-big.is-money { color: var(--sv-money); }
 .sv-row.sv-nums { gap: 28px; margin-top: 12px; align-items: flex-start; }
+/* the lists start a clear step below the figures, as in the mockup, so "Went out" does not read twice */
+.sv-review .sv-grid-3 { margin-top: 24px; }
 /* label sits on a normal text line under the figure, as in the mockup, which gives the air above it */
 .sv-nums > div { font-size: 15px; line-height: 1.5; }
 .sv-nums .sv-eyebrow { display: inline; }
