@@ -137,8 +137,8 @@ const SV_PUBLIC_KEYS = ["-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAsLPUjONjs4U
 // Key numbers that no longer unlock (a key posted online, a refund).
 const SV_REVOKED = [];
 const SV_KEY_RE = /^SVK-K(\d{6})\.([A-Za-z0-9_-]{86})$/;
-// The store page the Buy button opens; the button stays hidden while this is empty.
-const SV_BUY_URL = 'https://payhip.com/WorkbenchGoods';
+// The checkout the Buy button opens (redirects to Stripe); the button stays hidden while this is empty.
+const SV_BUY_URL = 'https://getreadingvault.app/buy/studio-vault';
 
 function svB64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -741,7 +741,7 @@ function renderKeyScreen(view, root) {
   ]) panel(intro, eyebrow, title).createDiv({ cls: 'sv-sub', text });
   const k = box.createDiv({ cls: 'sv-head' });
   k.createEl('h3', { text: 'Enter your key' });
-  k.createEl('p', { cls: 'sv-sub', text: 'You got your key by email when you bought Studio Vault. It is checked on this device, with no internet and no account.' });
+  k.createEl('p', { cls: 'sv-sub', text: 'Paste the key you got when you bought Studio Vault. It is checked on this device, with no internet and no account.' });
   const input = box.createEl('input', { cls: 'sv-input', attr: { type: 'text', placeholder: 'SVK-K...', 'aria-label': 'Studio Vault key', spellcheck: 'false', autocomplete: 'off' } });
   const msg = box.createEl('p', { cls: 'sv-sub' });
   const row = box.createDiv({ cls: 'sv-row' });
@@ -2244,7 +2244,7 @@ class StudioSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const st = p.settings;
     containerEl.empty();
-    new Setting(containerEl).setName('Key').setDesc(p.unlocked ? `Unlocked (key number ${p.keySerial}).` : 'Paste the key from your purchase email.')
+    new Setting(containerEl).setName('Key').setDesc(p.unlocked ? `Unlocked (key number ${p.keySerial}).` : 'Paste your Studio Vault key. It starts with SVK-.')
       .addText((t) => t.setPlaceholder('SVK-K...').setValue(st.key).onChange(async (v) => {
         const res = await p.setKey(v);
         if (res.ok || !v.trim()) this.display();
