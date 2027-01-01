@@ -138,7 +138,9 @@ const SV_PUBLIC_KEYS = ["-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAsLPUjONjs4U
 const SV_REVOKED = [];
 const SV_KEY_RE = /^SVK-K(\d{6})\.([A-Za-z0-9_-]{86})$/;
 // The checkout the Buy button opens (redirects to Stripe); the button stays hidden while this is empty.
-const SV_BUY_URL = 'https://getreadingvault.app/buy/studio-vault';
+const SV_BUY_URL = 'https://getstudiovault.app/buy';
+// The website, with pictures, for people deciding whether to buy.
+const SV_SITE_URL = 'https://getstudiovault.app';
 
 function svB64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -741,7 +743,7 @@ function renderKeyScreen(view, root) {
   ]) panel(intro, eyebrow, title).createDiv({ cls: 'sv-sub', text });
   const k = box.createDiv({ cls: 'sv-head' });
   k.createEl('h3', { text: 'Enter your key' });
-  k.createEl('p', { cls: 'sv-sub', text: 'Paste the key you got when you bought Studio Vault. It is checked on this device, with no internet and no account.' });
+  k.createEl('p', { cls: 'sv-sub', text: 'A key is one payment of $10, with no subscription and a 14-day refund. It covers all your own computers and phones. Paste the key you got when you bought Studio Vault. It is checked on this device, with no internet and no account.' });
   const input = box.createEl('input', { cls: 'sv-input', attr: { type: 'text', placeholder: 'SVK-K...', 'aria-label': 'Studio Vault key', spellcheck: 'false', autocomplete: 'off' } });
   const msg = box.createEl('p', { cls: 'sv-sub' });
   const row = box.createDiv({ cls: 'sv-row' });
@@ -749,7 +751,8 @@ function renderKeyScreen(view, root) {
     const res = await view.plugin.setKey(input.value);
     if (!res.ok) { msg.setText(res.reason); msg.addClass('sv-late'); }
   }, 'mod-cta');
-  if (SV_BUY_URL) button(row, 'Buy Studio Vault', () => window.open(SV_BUY_URL));
+  if (SV_BUY_URL) button(row, 'Buy Studio Vault, $10', () => window.open(SV_BUY_URL));
+  button(row, 'See it in pictures', () => window.open(SV_SITE_URL));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') row.querySelector('button')?.click(); });
 }
 

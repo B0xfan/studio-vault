@@ -1,9 +1,9 @@
 {
   "id": "studio-vault",
   "name": "Studio Vault",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "minAppVersion": "1.8.9",
-  "description": "Plan, make and get paid for your videos, podcasts and newsletters, all in your notes. Paid: needs a Studio Vault key.",
+  "description": "Plan, make and get paid for your videos, podcasts and newsletters, all in your notes. Needs a Studio Vault key: one payment of $10.",
   "author": "John Hesch",
   "isDesktopOnly": false
 }

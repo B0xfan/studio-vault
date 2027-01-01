@@ -1,14 +1,16 @@
 # Studio Vault
 
-**Studio Vault is a paid plugin. It needs a Studio Vault key to work.** Without a key it shows only a screen where you paste one. The key is checked on your own device, with no internet and no account.
+Plan, make and get paid for your videos, podcasts and newsletters, inside Obsidian. See what's going out this week, drag pieces from idea to published, and see every sponsor payment that's still owed to you, in plain notes you keep.
 
-A key costs $10, one payment with no subscription, from my [checkout page](https://getreadingvault.app/buy/studio-vault). One key covers all your own computers and phones.
+![The Studio Vault home screen: what goes out this week, pieces in the works and money owed](https://getstudiovault.app/img/desktop-1-home.jpg)
 
-Your key shows on the page right after you pay. Lost it? Email keys@getreadingvault.app from the address you paid with and it comes back automatically. Your receipt comes by email from Link, the checkout service.
+**Studio Vault is a paid plugin: a key costs $10, one payment with no subscription.** Without a key it shows only a screen where you paste one. One key covers all your own computers and phones, and you get a full refund within 14 days if it doesn't work for you. See it in pictures at [getstudiovault.app](https://getstudiovault.app), or [buy a key](https://getstudiovault.app/buy).
 
-**Refunds:** if Studio Vault doesn't work for you, email me at jhesch@gmail.com within 14 days for a full refund. Refunded keys are switched off in the next update.
+![The pipeline: one column per stage, drag a card from idea to published](https://getstudiovault.app/img/desktop-2-pipeline.jpg)
 
-Studio Vault helps people who make videos, podcasts and newsletters plan, make and get paid for their work, inside Obsidian.
+![Sponsors: deals by stage, usage rights and renewals](https://getstudiovault.app/img/desktop-4-sponsors.jpg)
+
+![Money owed: every unpaid amount with a countdown, and a reminder email to copy](https://getstudiovault.app/img/desktop-5-money.jpg)
 
 ## What it does
 
@@ -32,5 +34,9 @@ Studio Vault connects to the internet only if you turn on the phone calendar in 
 
 1. In Obsidian, open Settings, Community plugins, Browse. Search for **Studio Vault**, install it and turn it on.
 2. Open Studio Vault and paste your key.
+
+Your key shows on the page right after you pay. Lost it? Email keys@getstudiovault.app from the address you paid with and it comes back automatically. Your receipt comes by email from Link, the checkout service.
+
+**Refunds:** if Studio Vault doesn't work for you, email me at john@getstudiovault.app within 14 days for a full refund. Refunded keys are switched off in the next update.
 
 To install by hand instead, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/B0xfan/studio-vault/releases) into `.obsidian/plugins/studio-vault/` in your vault, then turn Studio Vault on in Settings, Community plugins. You can also paste your key in the plugin's settings.
